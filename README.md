@@ -1,58 +1,56 @@
-<div align="center">
+# Winlocker
 
-# 🏴‍☠️ Winlocker Simulation
+A screen-locker simulator built with Tkinter. I wrote it as a study project to see
+what a ransomware screen is made of — the part that demands a "ransom" before you
+can use the machine again.
 
-**Учебный симулятор программы-вымогателя.** Создан в образовательных целях
-в рамках индивидуального проекта.
+![Winlocker](screenshot.png)
 
-![Winlocker Screenshot](image.png)
+> Don't run it on your main machine. It asks for admin rights, disables Task Manager,
+> writes itself into autostart and hooks the keyboard. Use a VM.
 
-</div>
+## What happens on start
 
+1. Without admin rights the script relaunches itself through `ShellExecuteW` with
+   `runas` and shows the UAC prompt.
+2. It writes to the registry: `DisableTaskMgr = 1` under
+   `HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System`, and a
+   `SystemBlocker` value under `...\CurrentVersion\Run`.
+3. `keyboard.hook(..., suppress=True)` lets through only digits, Backspace and Enter.
+4. A fullscreen window opens: blinking title, a math problem, live CPU/RAM load,
+   a 10 minute timer.
+5. The answer is compared with `current_answer`. On success the window closes, the
+   registry is restored and the hook is removed.
 
----
+The problem is generated on every run: `a + b` or `a - b`, numbers from 10 to 99.
+For subtraction the numbers are swapped so the answer is never negative — minus is
+blocked, you couldn't type it anyway.
 
-## 🔑 Особенности
+## If something goes wrong
 
-- **Math Unlock** — динамическая генерация математических примеров
-  (`a + b`, `a − b`, числа 10–99) для разблокировки экрана.
-- **Full Screen UI** — полноэкранное перекрытие окон поверх всего, кастомный
-  курсор, мигающий заголовок, обратный отсчёт 10 минут.
-- **Anti-Close** — блокировка системных сочетаний клавиш, закрытия окна
-  (`WM_DELETE_WINDOW`) и Диспетчера задач через реестр.
-- **Persistence** — запись в ветку автозапуска `Run`, чтобы симулировать
-  поведение настоящих программ-вымогателей.
-- **Privilege Escalation** — перезапуск с запросом прав администратора
-  через `ShellExecuteW` с флагом `runas`.
-- **System Monitor** — отображение загрузки CPU/RAM в реальном времени
-  через `psutil`, обновление раз в секунду.
-- **Audio Background** — заготовка фонового звука: **путь к файлу не задан**,
-  функция `play_sound()` вызывается в отдельном процессе.
+`Ctrl+Alt+Del` is not intercepted, it's a system combination, so there is always
+a way out:
 
-## 🛠 Использованные библиотеки
+1. `Ctrl+Alt+Del` → Sign out.
+2. Sign back in and run in PowerShell:
 
-| Библиотека | Зачем |
-|---|---|
-| `tkinter` | GUI, полноэкранное окно |
-| `ctypes` | вызов Win32 API, проверка прав администратора, перезапуск |
-| `winreg` | работа с реестром: Диспетчер задач и автозапуск |
-| `keyboard` | глобальный хук клавиатуры |
-| `psutil` | мониторинг CPU/RAM и запуск звука в отдельном процессе |
-| `playsound` | воспроизведение аудио |
+       Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System" -Name DisableTaskMgr -ErrorAction SilentlyContinue
+       Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name SystemBlocker -ErrorAction SilentlyContinue
 
+Normally you don't need this: settings are restored on a clean exit, and the cleanup
+sits in `finally`, so it also runs if the window crashes.
 
-## 📁 Структура
+## Run
 
-```
-Winlocker/
-├── main.py          # логика и интерфейс
-├── requirements.txt # неободимые версии библиотек 
-├── image.png        # скриншот
-└── sound.mp3        # Воспроизведение звука
-```
+    git clone https://github.com/ZzZ202ke/Winlocker
+    cd Winlocker
+    pip install -r requirements.txt
+    python main.py
 
----
+Windows and Python 3.8+. `sound.mp3` is loaded from the script folder; if the file
+is missing there is simply no sound.
 
-<div align="center">
-  <sub>Только для образовательных целей.</sub>
-</div>
+## License
+
+MIT. It's a study project and it doesn't delete anything — the "data loss" is only
+on screen.
