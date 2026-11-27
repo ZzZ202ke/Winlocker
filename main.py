@@ -3,6 +3,7 @@ import getpass
 import os
 import random
 import socket
+import subprocess
 import sys
 import tkinter as tk
 import winreg
@@ -33,8 +34,13 @@ def set_registry_settings(disable=True):
         except FileNotFoundError:
             key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path)
 
-        value = 1 if disable else 0
-        winreg.SetValueEx(key, "DisableTaskMgr", 0, winreg.REG_DWORD, value)
+        if disable:
+            winreg.SetValueEx(key, "DisableTaskMgr", 0, winreg.REG_DWORD, 1)
+        else:
+            try:
+                winreg.DeleteValue(key, "DisableTaskMgr")
+            except FileNotFoundError:
+                pass
         winreg.CloseKey(key)
 
         run_key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -42,18 +48,22 @@ def set_registry_settings(disable=True):
             winreg.HKEY_CURRENT_USER, run_key_path, 0, winreg.KEY_SET_VALUE
         )
         if disable:
-            app_path = os.path.realpath(sys.argv[0])
-            winreg.SetValueEx(
-                run_key, "SystemBlocker", 0, winreg.REG_SZ, app_path
-            )
+            # Windows не умеет запускать .py напрямую — нужен интерпретатор
+            if getattr(sys, "frozen", False):
+                app_path = subprocess.list2cmdline([sys.executable])
+            else:
+                app_path = subprocess.list2cmdline(
+                    [sys.executable, os.path.realpath(__file__)]
+                )
+            winreg.SetValueEx(run_key, "SystemBlocker", 0, winreg.REG_SZ, app_path)
         else:
             try:
                 winreg.DeleteValue(run_key, "SystemBlocker")
-            except Exception:
+            except FileNotFoundError:
                 pass
         winreg.CloseKey(run_key)
-    except Exception:
-        pass
+    except OSError as exc:
+        print(f"[winlocker] реестр: {exc}", file=sys.stderr)
 
 
 def is_admin():
@@ -69,8 +79,14 @@ def run_as_admin():
     if is_admin():
         return True
     else:
+        args = [os.path.realpath(__file__), *sys.argv[1:]]
         ctypes.windll.shell32.ShellExecuteW(
-            None, "runas", sys.executable, " ".join(sys.argv), None, 1
+            None,
+            "runas",
+            sys.executable,
+            subprocess.list2cmdline(args),
+            None,
+            1,
         )
         sys.exit()
 
@@ -78,7 +94,10 @@ def run_as_admin():
 def play_sound():
     """Воспроизводит аудиофайл"""
     try:
-        playsound("sound.mp3")
+        sound_path = os.path.join(
+            os.path.dirname(os.path.realpath(__file__)), "sound.mp3"
+        )
+        playsound(sound_path)
     except Exception:
         pass
 
@@ -86,20 +105,17 @@ def play_sound():
 def block_keys():
     """Блокирует ввод всех клавиш на уровне ОС, кроме цифр и Backspace"""
     allowed_keys = {
-        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 
-        'backspace', 'clear'
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        "backspace", "enter", "clear",
     }
 
-    
     def filter_keyboard_events(event):
-
         if event.name in allowed_keys:
-            return True  
-        
+            return True
+
         return False
 
     keyboard.hook(filter_keyboard_events, suppress=True)
-
 
 
 def update_stats(root, cpu_label, ram_perc_label, ram_gb_label):
@@ -109,9 +125,7 @@ def update_stats(root, cpu_label, ram_perc_label, ram_gb_label):
 
     cpu_label.config(text=f"Использование ЦП (%): {cpu}")
     ram_perc_label.config(text=f"Использование ОЗУ (%): {ram.percent}")
-    ram_gb_label.config(
-        text=f"Использовано ОЗУ (ГБ): {round(ram.used / 1e9, 2)}"
-    )
+    ram_gb_label.config(text=f"Использовано ОЗУ (ГБ): {round(ram.used / 1024**3, 2)}")
 
     root.after(
         1000,
@@ -125,12 +139,12 @@ def get_sys_info():
         user = getpass.getuser()
         ip = socket.gethostbyname(socket.gethostname())
         return f"USER: {user} | IP: {ip}"
-    except Exception:
-        return
-
+    except OSError:
+        return "USER: неизвестно | IP: неизвестно"
 
 
 current_answer = 0
+
 
 def generate_math_problem():
     """Генерирует случайный пример и безопасно сохраняет ответ"""
@@ -142,11 +156,12 @@ def generate_math_problem():
     if op == "+":
         result = a + b
     else:
+        # минус заблокирован, поэтому ответ не должен быть отрицательным
+        a, b = max(a, b), min(a, b)
         result = a - b
 
     current_answer = str(result)
     return f"Решите: {a} {op} {b} = ?"
-
 
 
 # -------------------------------- Интерфейс ------------------------------- #
@@ -166,7 +181,7 @@ def window():
     root.config(cursor="pirate")
     root.protocol("WM_DELETE_WINDOW", lambda: None)
 
-    sound_process = Process(target=play_sound)
+    sound_process = Process(target=play_sound, daemon=True)
     sound_process.start()
 
     main_label = tk.Label(
@@ -247,9 +262,6 @@ def window():
     def check():
         """Проверяет ответ. Если верно — снимает блокировки"""
         if password_entry.get() == current_answer:
-            set_registry_settings(False)
-            keyboard.unhook_all()
-            sound_process.terminate()
             root.destroy()
         else:
             password_entry.delete(0, tk.END)
@@ -268,6 +280,7 @@ def window():
         font=("Consolas", 12, "bold"),
     )
     btn.pack(pady=10)
+    root.bind("<Return>", lambda event: check())
 
     def flash():
         """Создает эффект мигания главного заголовка"""
@@ -282,12 +295,19 @@ def window():
             timer_label.config(text=f"Удаление через: {m:02d}:{s:02d}")
             root.after(1000, countdown, seconds - 1)
         else:
-            pass
+            timer_label.config(text="Время вышло")
 
     flash()
     countdown(600)
     update_stats(root, cpu_label, ram_perc_label, ram_gb_label)
-    root.mainloop()
+
+    try:
+        root.mainloop()
+    finally:
+        sound_process.terminate()
+        sound_process.join(timeout=2)
+        keyboard.unhook_all()
+        set_registry_settings(False)
 
 
 if __name__ == "__main__":
