@@ -34,8 +34,9 @@ a way out:
 1. `Ctrl+Alt+Del` → Sign out.
 2. Sign back in and run in PowerShell:
 
-       Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System" -Name DisableTaskMgr -ErrorAction SilentlyContinue
-       Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name SystemBlocker -ErrorAction SilentlyContinue
+       $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion"
+       Remove-ItemProperty "$k\Policies\System" DisableTaskMgr -EA 0
+       Remove-ItemProperty "$k\Run" SystemBlocker -EA 0
 
 Normally you don't need this: settings are restored on a clean exit, and the cleanup
 sits in `finally`, so it also runs if the window crashes.
